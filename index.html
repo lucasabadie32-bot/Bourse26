@@ -115,6 +115,10 @@ td:first-child{text-align:left;}
 .pru-inp{background:var(--bg3);border:1px solid var(--border2);color:var(--text);padding:3px 7px;border-radius:4px;font-family:var(--mono);font-size:12px;width:85px;outline:none;text-align:right;}
 .pru-inp:focus{border-color:var(--accent);}
 
+/* COLOR PICKER */
+.color-pick-wrap{position:relative;display:inline-flex;align-items:center;cursor:pointer;}
+.color-inp{position:absolute;width:100%;height:100%;opacity:0;cursor:pointer;border:none;padding:0;inset:0;}
+
 /* HISTORY */
 .hist-wrap{position:relative;height:220px;}
 .hist-list{display:flex;flex-direction:column;gap:0;}
@@ -464,17 +468,33 @@ function renderSummary() {
 }
 
 // ══════════════════════════════════════════════════════════════
-// DONUTS
+// DONUTS + COLOR PICKER
 // ══════════════════════════════════════════════════════════════
+let colorMap = {};
+try { colorMap = JSON.parse(localStorage.getItem('colorMap') || '{}'); } catch(e) {}
+
+function getColor(typeStr, ticker, palette, i) {
+  return colorMap[typeStr + '_' + ticker] || palette[i % palette.length];
+}
+
+function setColor(typeStr, ticker, color) {
+  colorMap[typeStr + '_' + ticker] = color;
+  localStorage.setItem('colorMap', JSON.stringify(colorMap));
+  if (typeStr === 'PEA') renderDonut('PEA', 'cPEA', 'legPEA', 'dtPEA', PALETTES.PEA);
+  else                   renderDonut('CTO', 'cCTO', 'legCTO', 'dtCTO', PALETTES.CTO);
+}
+
+// expose to inline handlers
+window.setColor = setColor;
+
 function renderDonut(typeStr, canvasId, legId, totalId, palette) {
   const rows = ROWS.filter(r => G(r,'type').toUpperCase().includes(typeStr));
   const total = rows.reduce((s,r) => s + (GN(r,'valeur') ?? 0), 0);
   document.getElementById(totalId).textContent = total ? eur(total, 0) : '—';
 
   const sorted = [...rows].sort((a,b) => (GN(b,'valeur')??0) - (GN(a,'valeur')??0));
-  const labels = sorted.map(r => G(r,'ticker') || '?');
   const data   = sorted.map(r => GN(r,'valeur') ?? 0);
-  const colors = sorted.map((_, i) => palette[i % palette.length]);
+  const colors = sorted.map((r, i) => getColor(typeStr, G(r,'ticker'), palette, i));
 
   const prev = canvasId === 'cPEA' ? chartPEA : chartCTO;
   if (prev) prev.destroy();
@@ -482,24 +502,30 @@ function renderDonut(typeStr, canvasId, legId, totalId, palette) {
   const ctx = document.getElementById(canvasId).getContext('2d');
   const inst = new Chart(ctx, {
     type: 'doughnut',
-    data: { labels, datasets: [{ data, backgroundColor: colors, borderColor: '#0a0c0f', borderWidth: 2, hoverOffset: 5 }] },
+    data: { labels: sorted.map(r => G(r,'ticker') || '?'), datasets: [{ data, backgroundColor: colors, borderColor: '#0a0c0f', borderWidth: 2, hoverOffset: 5 }] },
     options: {
       cutout: '70%',
       plugins: {
         legend: { display: false },
         tooltip: { callbacks: { label: c => ` ${c.label}: ${eur(c.raw)} (${total ? (c.raw/total*100).toFixed(1) : '—'}%)` } }
       },
-      animation: { duration: 600 }
+      animation: { duration: 400 }
     }
   });
 
   if (canvasId === 'cPEA') chartPEA = inst; else chartCTO = inst;
 
+  // Legend avec color picker sur chaque point
   document.getElementById(legId).innerHTML = sorted.map((r, i) => {
-    const val = GN(r,'valeur') ?? 0;
+    const val    = GN(r,'valeur') ?? 0;
+    const ticker = G(r,'ticker');
+    const color  = colors[i];
     return `<div class="leg-row">
-      <div class="leg-dot" style="background:${colors[i]}"></div>
-      <div class="leg-name">${G(r,'ticker')}</div>
+      <label class="color-pick-wrap" title="Cliquer pour changer la couleur de ${ticker}">
+        <div class="leg-dot" style="background:${color};width:12px;height:12px;border-radius:3px;cursor:pointer;box-shadow:0 0 0 2px transparent;transition:box-shadow .15s;" onmouseover="this.style.boxShadow='0 0 0 2px #fff4'" onmouseout="this.style.boxShadow='0 0 0 2px transparent'"></div>
+        <input type="color" class="color-inp" value="${color}" onchange="setColor('${typeStr}','${ticker}',this.value)">
+      </label>
+      <div class="leg-name">${ticker}</div>
       <div class="leg-val">${eur(val,0)}</div>
       <div class="leg-pct">${total ? pct(val/total*100) : '—'}</div>
     </div>`;
